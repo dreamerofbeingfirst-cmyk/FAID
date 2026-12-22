@@ -1,5 +1,6 @@
 import express from 'express'
 import { systemPrompt } from './prompt.js'
+import { getMessages } from './messages.js'
 
 const {
   OPENROUTER_API_KEY,
@@ -24,39 +25,47 @@ const isValid = (m) =>
   m.content.length <= 6000
 
 const firstAidPattern = /\b(first aid|injur(?:y|ies|ed)|wound|cut|scrape|scratch|bruise|sprain|strain|fracture|broken bone|bleed(?:ing)?|burn(?:s|ed)?|scald|chok(?:e|ing)|cpr|seizure|fit|unconscious|passed out|faint(?:ed|ing)?|collapsed|not breathing|breathless|breathing|shortness of breath|difficulty breathing|chest pain|poison(?:ing)?|overdose|swallow(?:ed|ing)?|ingest(?:ed|ion)?|allerg(?:y|ic)|anaphylaxis|snakebite|snake bite|animal bite|dog bite|insect sting|electric shock|electrocution|head injury|concussion|nosebleed|stroke|heart attack|heatstroke|heat exhaustion|hypothermia|frostbite|drown(?:ing|ed)?|accident|fell|fall|hurt|emergency|first-aid)\b/i
+const banglaFirstAidPattern = /প্রাথমিক চিকিৎসা|আঘাত|ক্ষত|কেটে|রক্ত|পুড়|দগ্ধ|দম বন্ধ|শ্বাস|অজ্ঞান|খিঁচুনি|হাড়|বিষ|কামড়|দংশন|দুর্ঘটনা|জরুরি|সিপিআর|বুক ব্যথা|বিদ্যুৎস্পৃষ্ট|মাথায় আঘাত/
 const greetingPattern = /^(hi|hello|hey|good morning|good afternoon|good evening|who are you|what can you help me with)[!.? ]*$/i
-const scopeReply = 'I can only help with first aid, injuries, accidents, and basic medical emergencies. Tell me what happened or ask about a first-aid step.'
+const banglaGreetingPattern = /^(হ্যালো|হাই|আসসালামু আলাইকুম|সালাম|আপনি কে|তুমি কে)[!।? ]*$/
+
+const isFirstAidMessage = (content) => firstAidPattern.test(content) || banglaFirstAidPattern.test(content)
 
 app.post('/api/chat', async (req, res) => {
+  const language = req.body?.language ?? 'en'
+  if (!['en', 'bn'].includes(language)) {
+    return res.status(400).json({ error: getMessages().invalidLanguage })
+  }
+  const text = getMessages(language)
   const count = (hits.get(req.ip) ?? 0) + 1
   hits.set(req.ip, count)
-  if (count > 20) return res.status(429).json({ error: 'Too many messages. Wait a minute.' })
+  if (count > 20) return res.status(429).json({ error: text.tooMany })
 
   const providedMessages = req.body?.messages
   if (!Array.isArray(providedMessages)) {
-    return res.status(400).json({ error: 'That message could not be sent. Try a shorter one.' })
+    return res.status(400).json({ error: text.invalidMessage })
   }
   const messages = providedMessages.slice(-12)
   if (!messages.length || !messages.every(isValid) || messages.at(-1).role !== 'user') {
-    return res.status(400).json({ error: 'That message could not be sent. Try a shorter one.' })
+    return res.status(400).json({ error: text.invalidMessage })
   }
 
   const latestMessage = messages.at(-1).content.trim()
-  if (!firstAidPattern.test(latestMessage)) {
-    if (greetingPattern.test(latestMessage)) {
+  if (!isFirstAidMessage(latestMessage)) {
+    if (greetingPattern.test(latestMessage) || banglaGreetingPattern.test(latestMessage)) {
       if (!OPENROUTER_API_KEY) {
-        return res.json({ reply: "Hello! I'm your First Aid Assistant. I can help with basic first aid, injuries, accidents, and medical emergencies." })
+        return res.json({ reply: text.greeting })
       }
     } else {
       const hasFirstAidContext = messages.slice(0, -1).some(
-        (message) => message.role === 'user' && firstAidPattern.test(message.content),
+        (message) => message.role === 'user' && isFirstAidMessage(message.content),
       )
-      if (!hasFirstAidContext) return res.json({ reply: scopeReply })
+      if (!hasFirstAidContext) return res.json({ reply: text.scope })
     }
   }
 
   if (!OPENROUTER_API_KEY) {
-    return res.status(500).json({ error: 'The server has no OpenRouter API key.' })
+    return res.status(500).json({ error: text.noApiKey })
   }
 
   try {
@@ -72,7 +81,7 @@ app.post('/api/chat', async (req, res) => {
         model: OPENROUTER_MODEL,
         temperature: 0.2,
         messages: [
-          { role: 'system', content: systemPrompt(EMERGENCY_NUMBER) },
+          { role: 'system', content: systemPrompt(EMERGENCY_NUMBER, language) },
           ...messages.map(({ role, content }) => ({ role, content })),
         ],
       }),
@@ -85,7 +94,7 @@ app.post('/api/chat', async (req, res) => {
     res.json({ reply })
   } catch (error) {
     console.error(error.message)
-    res.status(502).json({ error: 'No answer from the assistant.' })
+    res.status(502).json({ error: text.noAnswer })
   }
 })
 

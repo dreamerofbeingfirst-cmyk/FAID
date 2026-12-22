@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import Message from './Message.jsx'
+import { getMessages } from '../messages.js'
 
 const NUMBER = import.meta.env.VITE_EMERGENCY_NUMBER || '999'
 const STORAGE_KEY = 'first-aid-assistant-chats'
-const TOPICS = ['Burns', 'Heavy bleeding', 'Choking', 'CPR', 'Seizure', 'Snake or animal bite', 'Electric shock', 'Poisoning', 'Broken bone', 'Unconscious person']
+const LANGUAGE_KEY = 'first-aid-assistant-language'
 
 function readChatState() {
   try {
@@ -27,8 +28,18 @@ function readChatState() {
   }
 }
 
+function readLanguage() {
+  try {
+    return localStorage.getItem(LANGUAGE_KEY) === 'bn' ? 'bn' : 'en'
+  } catch (error) {
+    console.error('Could not load saved language.', error)
+    return 'en'
+  }
+}
+
 export default function App() {
   const [chatState, setChatState] = useState(readChatState)
+  const [language, setLanguage] = useState(readLanguage)
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -36,6 +47,15 @@ export default function App() {
   const sendingRef = useRef(false)
   const activeChat = chatState.chats.find((chat) => chat.id === chatState.activeId)
   const messages = activeChat?.messages || []
+  const text = getMessages(language)
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LANGUAGE_KEY, language)
+    } catch (error) {
+      console.error('Could not save language preference.', error)
+    }
+  }, [language])
 
   useEffect(() => {
     try {
@@ -84,21 +104,25 @@ export default function App() {
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: next.filter((message) => message.role !== 'error').slice(-12) }),
+        body: JSON.stringify({ language, messages: next.filter((message) => message.role !== 'error').slice(-12) }),
       })
       const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Could not get a reply.')
+      if (!res.ok) {
+        const error = new Error(data.error || text.noAnswer)
+        error.apiMessage = true
+        throw error
+      }
       updateChat(chatId, (current) => ({
         ...current,
         updatedAt: new Date().toISOString(),
         messages: [...current.messages, { role: 'assistant', content: data.reply }],
       }))
     } catch (error) {
-      const reason = error.message || 'Could not connect.'
+      const reason = error.apiMessage ? error.message : text.connectionError
       updateChat(chatId, (current) => ({
         ...current,
         updatedAt: new Date().toISOString(),
-        messages: [...current.messages, { role: 'error', content: `${reason} If this is an emergency, call ${NUMBER} now.` }],
+        messages: [...current.messages, { role: 'error', content: text.emergencyError.replace('{reason}', reason).replace('{number}', NUMBER) }],
       }))
     } finally {
       sendingRef.current = false
@@ -124,16 +148,16 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-dvh bg-white text-slate-900">
-      {sidebarOpen && <button aria-label="Close chat history" onClick={() => setSidebarOpen(false)} className="fixed inset-0 z-10 bg-black/30 md:hidden" />}
+    <div lang={language} className="flex h-dvh w-full bg-white text-slate-900">
+      {sidebarOpen && <button aria-label={text.closeHistory} onClick={() => setSidebarOpen(false)} className="fixed inset-0 z-10 bg-black/30 md:hidden" />}
       <aside className={`${sidebarOpen ? 'flex' : 'hidden'} fixed inset-y-0 left-0 z-20 w-72 flex-col bg-slate-100 p-3 md:static md:z-auto md:flex`}>
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="px-2 text-sm font-bold text-slate-700">Chat history</h2>
+          <h2 className="px-2 text-sm font-bold text-slate-700">{text.history}</h2>
           <button onClick={startNewChat} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold hover:bg-white">
-            + New chat
+            {text.newChat}
           </button>
         </div>
-        <nav aria-label="Chat history" className="flex-1 space-y-1 overflow-y-auto">
+        <nav aria-label={text.history} className="flex-1 space-y-1 overflow-y-auto">
           {chatState.chats
             .slice()
             .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -147,11 +171,11 @@ export default function App() {
                   className="min-w-0 flex-1 truncate px-3 py-2.5 text-left text-sm"
                   aria-current={chat.id === chatState.activeId ? 'page' : undefined}
                 >
-                  {chat.title || 'First aid chat'}
+                  {chat.title || text.chatTitle}
                 </button>
                 <button
                   onClick={(event) => deleteChat(event, chat.id)}
-                  aria-label={`Delete ${chat.title || 'chat'}`}
+                  aria-label={text.deleteChat(chat.title || text.chatTitle)}
                   className="mr-1 rounded px-2 py-1 text-slate-500 opacity-100 hover:bg-slate-200 md:opacity-0 md:group-hover:opacity-100"
                 >
                   ×
@@ -159,31 +183,43 @@ export default function App() {
               </div>
             ))}
         </nav>
-        <p className="px-2 pt-3 text-xs text-slate-500">Your chat history is saved on this device.</p>
+        <p className="px-2 pt-3 text-xs text-slate-500">{text.savedHistory}</p>
       </aside>
 
       <section className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center gap-3 border-b border-slate-200 px-4 py-3">
           <button
             onClick={() => setSidebarOpen(true)}
-            aria-label="Open chat history"
+            aria-label={text.openHistory}
             className="rounded-lg border border-slate-300 px-3 py-2 md:hidden"
           >
             ☰
           </button>
           <h1 className="text-xl font-bold text-aid">✚ First Aid Assistant</h1>
+          <label className="ml-auto flex items-center gap-2 text-sm font-semibold">
+            <span>{text.language}</span>
+            <select
+              value={language}
+              onChange={(event) => setLanguage(event.target.value)}
+              aria-label={text.language}
+              className="rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+            >
+              <option value="en">{text.english}</option>
+              <option value="bn">{text.bangla}</option>
+            </select>
+          </label>
         </header>
 
         <main className="flex-1 space-y-4 overflow-y-auto px-4 py-6 md:px-8" aria-live="polite">
           <div className="mx-auto w-full max-w-3xl space-y-4">
             <Message
               role="assistant"
-              content={`Hello, I'm your First Aid Assistant. I can guide you through injuries, accidents and basic medical emergencies.\n\nIf someone's life is in danger, call ${NUMBER} first. Don't wait for my reply.`}
+              content={`${text.intro}\n\n${text.emergency.replace('{number}', NUMBER)}`}
             />
             {messages.length === 0 && (
               <div className="flex flex-wrap gap-2">
-                {TOPICS.map((topic) => (
-                  <button key={topic} onClick={() => send(`First aid for: ${topic}`)} className="rounded-lg border border-aid px-3 py-2 text-aid hover:bg-mist">
+                {text.topics.map((topic) => (
+                  <button key={topic} onClick={() => send(language === 'bn' ? `প্রাথমিক চিকিৎসা: ${topic}` : `First aid for: ${topic}`)} className="rounded-lg border border-aid px-3 py-2 text-aid hover:bg-mist">
                     {topic}
                   </button>
                 ))}
@@ -192,7 +228,7 @@ export default function App() {
             {messages.map((message, index) => (
               <Message key={`${chatState.activeId}-${index}`} {...message} />
             ))}
-            {loading && <p className="text-sm text-slate-600">Writing an answer… In an emergency, call {NUMBER} now.</p>}
+            {loading && <p className="text-sm text-slate-600">{text.writing.replace('{number}', NUMBER)}</p>}
             <div ref={endRef} />
           </div>
         </main>
@@ -206,15 +242,15 @@ export default function App() {
                 onKeyDown={handleKeyDown}
                 rows={2}
                 maxLength={1000}
-                aria-label="Your question"
-                placeholder="Ask about an injury or first aid..."
+                aria-label={text.question}
+                placeholder={text.placeholder}
                 className="flex-1 resize-none rounded-lg border border-slate-400 p-3 focus:border-aid focus:outline-none focus:ring-1 focus:ring-aid"
               />
               <button disabled={loading || !input.trim()} className="rounded-lg bg-aid px-5 font-bold text-white disabled:opacity-40">
-                Send
+                {text.send}
               </button>
             </form>
-            <p className="mt-2 text-sm text-slate-600">AI can be wrong. This is basic information, not medical care.</p>
+            <p className="mt-2 text-sm text-slate-600">{text.disclaimer}</p>
           </div>
         </footer>
       </section>
