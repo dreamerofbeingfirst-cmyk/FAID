@@ -1,0 +1,8 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Atkinson Hyperlegible", system-ui, sans-serif;
+  --color-aid: #00704a;
+  --color-alarm: #c4161c;
+  --color-mist: #eef4f1;
+}

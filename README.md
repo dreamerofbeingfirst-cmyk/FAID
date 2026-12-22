@@ -1,0 +1,11 @@
+# First Aid Assistant
+
+Needs Node 20.19+ or 22.12+.
+
+    npm install
+    cp .env.example .env    # add your OpenRouter key
+    npm run dev             # http://localhost:5173
+
+Production: `npm run build && npm start`, then open http://localhost:3001.
+Behind a reverse proxy, configure Express `trust proxy` so the rate limit sees real client IPs.
+Before real use, pin a tested model in OPENROUTER_MODEL and have a first-aid professional review prompt.js and sample answers.
